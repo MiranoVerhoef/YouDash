@@ -1,0 +1,117 @@
+name: Release upstream YouDash builds
+
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-youdash-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'MiranoVerhoef/YouDash'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.upstream.outputs.sha }}
+      tag: ${{ steps.upstream.outputs.tag }}
+      build: ${{ steps.upstream.outputs.build }}
+    steps:
+      - name: Check for an unpublished upstream revision
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api repos/sa4hnd/YouDash/commits/main --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          tag="upstream-$sha"
+          status=$(curl --silent --show-error --retry 3 --output "$RUNNER_TEMP/release.json" --write-out '%{http_code}' \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$tag")
+          case "$status" in
+            200) build=$(jq -er '.draft | tostring' "$RUNNER_TEMP/release.json") ;;
+            404) build=true ;;
+            *) echo "GitHub release lookup returned HTTP $status" >&2; exit 1 ;;
+          esac
+          printf 'sha=%s\ntag=%s\nbuild=%s\n' "$sha" "$tag" "$build" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: macos-26
+    steps:
+      - name: Check out release tooling
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check out the exact upstream revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: sa4hnd/YouDash
+          ref: ${{ needs.check.outputs.sha }}
+          path: upstream
+          persist-credentials: false
+      - name: Test and compile the CarPlay module
+        working-directory: upstream
+        run: |
+          python3 -m unittest discover -s tests -v
+          python3 scripts/build_carplay.py --compile-only
+      - name: Package and audit the release
+        env:
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          python3 scripts/package_release.py --source-dir upstream --release "$RELEASE_TAG"
+          python3 scripts/audit_release.py upstream \
+            --artifact "upstream/release/YouDash-$RELEASE_TAG-build-kit.zip" \
+            --artifact upstream/release/YouTubeCarPlay.dylib \
+            --artifact upstream/release/release-manifest.json \
+            --artifact upstream/release/SHA256SUMS \
+            --artifact upstream/release/PRIVACY-REVIEW.txt
+      - name: Upload audited release files
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: youdash-release
+          path: upstream/release/
+          if-no-files-found: error
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the audited build
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: youdash-release
+          path: release
+      - name: Publish the GitHub prerelease
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          UPSTREAM_SHA: ${{ needs.check.outputs.sha }}
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          assets=("YouDash-$RELEASE_TAG-build-kit.zip" YouTubeCarPlay.dylib
+            release-manifest.json SHA256SUMS PRIVACY-REVIEW.txt)
+          if gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft > "$RUNNER_TEMP/existing-release"; then
+            if [[ $(cat "$RUNNER_TEMP/existing-release") == true ]]; then
+              gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+              gh release edit "$RELEASE_TAG" --draft=false
+            fi
+            exit 0
+          fi
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          Automated build of [sa4hnd/YouDash@${UPSTREAM_SHA:0:12}](https://github.com/sa4hnd/YouDash/commit/$UPSTREAM_SHA).
+
+          Download the build kit for the exact upstream source and unsigned CarPlay module. GitHub's automatic source archives come from the fork's release tag.
+
+          To assemble an IPA, follow the build guide with your own authorized YouTube + YouMod input. CarPlay video requires an Apple provisioning profile that grants the capability.
+          EOF
+          gh release create "$RELEASE_TAG" "${assets[@]}" --prerelease \
+            --title "YouDash upstream build ${UPSTREAM_SHA:0:12}" --notes-file "$RUNNER_TEMP/release-notes.md"
