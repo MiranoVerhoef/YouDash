@@ -34,4 +34,12 @@ Draft public announcement:
 
 > YouDash brings the native YouTube interface to a CarPlay display: responsive browsing, an on-screen keyboard, and video with a queue beside it. The integration source and reproducible build instructions are available. Experimental, with documented signing and compatibility requirements.
 
-An optional Actions workflow template is in `docs/examples/build-workflow.yml`. Enable it under `.github/workflows/` only with repository/workflow authorization. No CI workflow is active by default.
+## Automated builds in this fork
+
+The [release workflow](https://github.com/MiranoVerhoef/YouDash/actions/workflows/upstream-release.yml) checks the tip of `sa4hnd/YouDash:main` every 30 minutes. Several upstream commits between checks produce one build of the latest commit. A published `upstream-<commit SHA>` prerelease skips future builds of that revision. Use **Run workflow** to check immediately. GitHub can delay scheduled runs or disable them after 60 days without repository activity.
+
+Each successful run publishes the source kit, unsigned module, release manifest, and checksums. The manifest identifies the exact upstream revision and the kit contains that revision's source. GitHub's automatic source archives come from the fork's release tag.
+
+### AltStore Classic
+
+To prepare an IPA for personal sideloading, follow [Produce an unsigned IPA](BUILD.md#produce-an-unsigned-ipa) using the release kit's source and your own authorized YouTube + YouMod input. The public build kit contains no IPA. A public [AltStore Classic source](https://faq.altstore.io/developers/make-a-source) requires an IPA hosted by someone with redistribution rights for the full app. CarPlay video still requires an Apple provisioning profile granting `com.apple.developer.carplay-video`. Standard AltStore signing alone does not grant that entitlement.

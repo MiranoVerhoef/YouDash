@@ -51,6 +51,8 @@ YouDash, formerly **YouTube Car**, brings the native YouTube app to a CarPlay di
 
 ## Can I install it?
 
+This fork checks upstream every 30 minutes and publishes a build kit for each new upstream revision it sees. The kits contain source, an unsigned CarPlay module, and checksums. See the [fork's prereleases](https://github.com/MiranoVerhoef/YouDash/releases) and [AltStore Classic packaging notes](docs/RELEASING.md#automated-builds-in-this-fork).
+
 **This is currently a project for people comfortable with iOS app signing, or with help from a developer. There is no one-tap installation or ready-to-install IPA here.**
 
 You need:
